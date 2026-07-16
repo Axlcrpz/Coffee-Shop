@@ -1,0 +1,8 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(ls \"c:\\\\xampp\\\\htdocs\\\\brewfromhome\" && echo \"---\" && ls \"c:\\\\xampp\\\\htdocs\")",
+      "Read(//c/xampp/htdocs/**)"
+    ]
+  }
+}

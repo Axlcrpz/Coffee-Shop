@@ -1,0 +1,61 @@
+# BREWfromHOME — PRODUCTION stack (standalone build). Separate from dev, so it
+# never interferes with the local workflow.
+#
+#   docker compose -f docker-compose.prod.yml --env-file .env.production up -d --build
+#
+# The one-shot `migrate` service applies Prisma migrations (and seeds the base
+# menu) before the app starts. No staff accounts are seeded — create the first
+# Owner via /setup on first visit. See docs/DOCKER.md.
+
+services:
+  db:
+    image: mysql:8
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: brewfromhome
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:-changeme}
+    volumes:
+      - db_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u root -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  # One-shot job: apply migrations + seed idempotent base data, then exit 0.
+  migrate:
+    build:
+      context: .
+      target: migrator
+    environment:
+      DATABASE_URL: "mysql://root:${DB_ROOT_PASSWORD:-changeme}@db:3306/brewfromhome"
+      NODE_ENV: "production"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  app:
+    build:
+      context: .
+      target: runner
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: "mysql://root:${DB_ROOT_PASSWORD:-changeme}@db:3306/brewfromhome"
+      NODE_ENV: "production"
+      APP_URL: ${APP_URL:-http://localhost:3000}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+    ports:
+      - "${APP_PORT:-3000}:3000"
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+volumes:
+  db_data:

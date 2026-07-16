@@ -1,0 +1,16 @@
+# Keep the build context small and never ship host (Windows) binaries.
+node_modules
+.next
+.git
+.gitignore
+npm-debug.log*
+.env
+.env*.local
+.DS_Store
+*.tsbuildinfo
+Dockerfile
+docker-compose*.yml
+.dockerignore
+README.md
+ROADMAP.md
+docs

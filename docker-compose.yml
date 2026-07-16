@@ -1,0 +1,50 @@
+# BREWfromHOME — local DEV stack (Next.js + MySQL), fully self-contained.
+#
+#   docker compose up -d        → app at http://localhost:3000
+#
+# Both services restart automatically, so once Docker Desktop is set to start
+# on login, the app is always available at the link — no terminal needed.
+
+services:
+  db:
+    image: mysql:8
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: brewfromhome
+      MYSQL_ALLOW_EMPTY_PASSWORD: "yes" # local dev only — matches XAMPP defaults
+    # No host port published: the app reaches MySQL over the Docker network as
+    # `db:3306`. Add `ports: ["3308:3306"]` here if you want host DB access.
+    volumes:
+      - db_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u root --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  app:
+    build:
+      context: .
+      target: dev
+    restart: unless-stopped
+    environment:
+      # Overrides .env — the app talks to the `db` service, not host MySQL.
+      DATABASE_URL: "mysql://root:@db:3306/brewfromhome"
+      WATCHPACK_POLLING: "true"
+      NEXT_TELEMETRY_DISABLED: "1"
+    # Regenerate the client from the (bind-mounted) schema so it always matches —
+    # the anon node_modules volume persists across rebuilds and would otherwise
+    # freeze the Prisma client. Then sync schema, seed, and start dev w/ HMR.
+    command: sh -c "npx prisma generate && npx prisma migrate deploy && (npx prisma db seed || true) && npm run dev -- -H 0.0.0.0 -p 3000"
+    ports:
+      - "3000:3000"
+    volumes:
+      - .:/app # live source for hot reload
+      - /app/node_modules # keep the container's Linux deps (Prisma engine)
+      - /app/.next # keep the container's build output
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  db_data:

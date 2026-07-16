@@ -1,0 +1,550 @@
+// BREWfromHOME — data model (Phase 2: menu & online ordering).
+// Local dev runs against XAMPP MySQL. See .env / .env.example for DATABASE_URL.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Menu domain
+// ─────────────────────────────────────────────────────────────────────────
+
+model Category {
+  id          String    @id @default(cuid())
+  name        String    @unique
+  slug        String    @unique
+  description String?
+  sortOrder   Int       @default(0)
+  products    Product[]
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+}
+
+enum Badge {
+  BEST_SELLER
+  SIGNATURE
+  SEASONAL
+  NEW
+}
+
+model Product {
+  id          String           @id @default(cuid())
+  name        String
+  slug        String           @unique
+  blurb       String           @db.Text
+  basePrice   Decimal          @db.Decimal(10, 2)
+  badge       Badge?
+  isFeatured  Boolean          @default(false)
+  isAvailable Boolean          @default(true)
+  isSeasonal       Boolean          @default(false)
+  isBestSeller     Boolean          @default(false)
+  isLimitedEdition Boolean          @default(false)
+  isArchived       Boolean          @default(false)
+  prepTimeMinutes  Int?
+  tags             Json?
+  sortOrder        Int              @default(0)
+  imageUrl         String?
+  imageId          String?
+  image            Image?           @relation(fields: [imageId], references: [id], onDelete: SetNull)
+  categoryId       String
+  category         Category         @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  optionGroups     OptionGroup[]
+  orderItems       OrderItem[]
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+
+  @@index([categoryId])
+  @@index([imageId])
+}
+
+// ── Options / modifiers ──────────────────────────────────────────────────
+// A product-agnostic modifier system (POS-standard). A product has zero or more
+// option groups; each group holds owner-defined options. Nothing assumes the
+// product is a beverage — works for sizes, temperature, protein choice,
+// add-ons, merch colour/size, or products with no options at all.
+
+enum PricingMode {
+  ABSOLUTE // the selected option SETS the line's base price (e.g. Size)
+  ADD // the selected option ADDS to the line price (e.g. add-ons)
+}
+
+model OptionGroup {
+  id          String      @id @default(cuid())
+  productId   String
+  product     Product     @relation(fields: [productId], references: [id], onDelete: Cascade)
+  name        String // "Size", "Temperature", "Sugar level", "Add-ons", "Protein"
+  pricingMode PricingMode @default(ADD)
+  required    Boolean     @default(false)
+  minSelect   Int         @default(0)
+  maxSelect   Int         @default(1) // 1 = single-select; >1 = multi-select
+  sortOrder   Int         @default(0)
+  options     Option[]
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  @@index([productId])
+}
+
+model Option {
+  id          String      @id @default(cuid())
+  groupId     String
+  group       OptionGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  name        String
+  // Owner-defined. Meaning depends on the group's pricingMode: an ABSOLUTE
+  // option's price IS the line base price; an ADD option's price is added.
+  price       Decimal     @default(0) @db.Decimal(10, 2)
+  isDefault   Boolean     @default(false)
+  isAvailable Boolean     @default(true)
+  stock       Int? // null = not stock-tracked; 0 = sold out
+  sortOrder   Int         @default(0)
+
+  @@index([groupId])
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Ordering domain (foundation — order placement UI lands in the next slice)
+// ─────────────────────────────────────────────────────────────────────────
+
+enum FulfillmentType {
+  PICKUP
+  DINE_IN
+  DELIVERY
+}
+
+enum OrderStatus {
+  PLACED
+  BREWING
+  READY
+  COMPLETED
+  CANCELLED
+}
+
+// Delivery has its own lifecycle: staff (the "rider") propose a fee, the
+// customer approves it, then the order is prepared and sent out. Practical for
+// a small business — no GPS/routing/courier marketplace.
+enum DeliveryStatus {
+  AWAITING_RIDER // placed, waiting for staff to quote a delivery fee
+  FEE_PROPOSED // staff set a fee; awaiting customer approval
+  FEE_APPROVED // customer accepted the fee
+  PREPARING
+  OUT_FOR_DELIVERY
+  DELIVERED
+  CANCELLED
+}
+
+model Order {
+  id            String          @id @default(cuid())
+  orderNumber   String          @unique
+  status        OrderStatus     @default(PLACED)
+  type          FulfillmentType @default(PICKUP)
+  customerName  String
+  customerPhone String?
+  customerEmail String?
+  tableNumber   String? // set when ordered via a table QR code
+  customerId    String?
+  customer      Customer?       @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  notes          String?        @db.Text
+  subtotal       Decimal        @db.Decimal(10, 2)
+  discount       Decimal        @default(0) @db.Decimal(10, 2) // loyalty redemption
+  pointsRedeemed Int            @default(0)
+  total          Decimal        @db.Decimal(10, 2)
+  // Delivery — only set when type = DELIVERY.
+  deliveryAddress      String?         @db.Text
+  deliveryLandmark     String?
+  deliveryInstructions String?         @db.Text
+  deliveryFee          Decimal?        @db.Decimal(10, 2)
+  deliveryStatus       DeliveryStatus?
+  riderName            String?
+  items         OrderItem[]
+  payment       Payment?
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+
+  @@index([status])
+  @@index([customerId])
+  @@index([deliveryStatus])
+}
+
+// Line items snapshot name + price so historical orders are immutable even if
+// the menu changes later.
+model OrderItem {
+  id          String   @id @default(cuid())
+  orderId     String
+  order       Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  productId   String?
+  product     Product? @relation(fields: [productId], references: [id], onDelete: SetNull)
+  productName String
+  variantName String?
+  unitPrice   Decimal  @db.Decimal(10, 2)
+  quantity    Int      @default(1)
+  lineTotal   Decimal  @db.Decimal(10, 2)
+  note        String? // customer's per-item request ("less sugar", "no onions")
+
+  @@index([orderId])
+  @@index([productId])
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Staff auth & RBAC
+// ─────────────────────────────────────────────────────────────────────────
+
+enum Role {
+  OWNER
+  MANAGER
+  CASHIER
+  BARISTA
+}
+
+model User {
+  id           String    @id @default(cuid())
+  email        String    @unique
+  name         String
+  passwordHash String
+  role         Role      @default(BARISTA)
+  isActive     Boolean   @default(true)
+  sessions     Session[]
+  verifiedPayments Payment[]
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+}
+
+// DB-backed sessions: the cookie holds a random token; we store only its
+// SHA-256 hash, so a database leak never exposes usable session tokens.
+model Session {
+  id        String   @id @default(cuid())
+  tokenHash String   @unique
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// CMS: images (stored in DB) + audit trail
+// ─────────────────────────────────────────────────────────────────────────
+
+// Uploaded images live in the database (compressed client-side first) and are
+// served via /api/images/[id]. Keeps the app portable — no volume/S3 needed.
+enum ImageFit {
+  CONTAIN // never crop — show the whole image (default)
+  COVER // fill the frame, honouring the focal point
+}
+
+model Image {
+  id        String    @id @default(cuid())
+  data      Bytes     @db.LongBlob
+  mimeType  String
+  width     Int?
+  height    Int?
+  sizeBytes Int
+  alt       String?
+  // Admin-chosen display preferences, honoured by <SmartImage>.
+  fit       ImageFit  @default(CONTAIN)
+  focalX    Float     @default(0.5) // 0–1, used when fit = COVER
+  focalY    Float     @default(0.5)
+  createdAt DateTime  @default(now())
+  products      Product[]
+  paymentQrFor  PaymentMethod[]
+  paymentProofs Payment[]       @relation("PaymentProof")
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  userId     String?
+  userEmail  String
+  action     String // CREATE | UPDATE | DELETE | ARCHIVE | RESTORE
+  entityType String // e.g. "Product"
+  entityId   String?
+  summary    String   @db.Text
+  createdAt  DateTime @default(now())
+
+  @@index([entityType])
+  @@index([createdAt])
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// CMS: announcements (promotions, closures, events — scheduled & dynamic)
+// ─────────────────────────────────────────────────────────────────────────
+
+enum AnnouncementType {
+  PROMO
+  NEW_MENU
+  CLOSURE
+  EVENT
+  HOLIDAY
+  GENERAL
+}
+
+model Announcement {
+  id          String           @id @default(cuid())
+  title       String
+  body        String           @db.Text
+  type        AnnouncementType @default(GENERAL)
+  isPublished Boolean          @default(false)
+  publishAt   DateTime?
+  expiresAt   DateTime?
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  @@index([isPublished])
+}
+
+// CMS: editable site content as key-value (e.g. "hero.title"). Public reads
+// merge these over the defaults in lib/brand.ts (see lib/site-content.ts).
+model Setting {
+  key       String   @id
+  value     String   @db.Text
+  updatedAt DateTime @updatedAt
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Phase 3: reservations
+// ─────────────────────────────────────────────────────────────────────────
+
+enum ReservationStatus {
+  PENDING
+  CONFIRMED
+  SEATED
+  COMPLETED
+  CANCELLED
+}
+
+model Reservation {
+  id              String            @id @default(cuid())
+  reference       String            @unique
+  customerName    String
+  customerPhone   String?
+  customerEmail   String?
+  partySize       Int
+  date            DateTime // start of the seating
+  durationMinutes Int               @default(90)
+  notes           String?           @db.Text
+  status          ReservationStatus @default(PENDING)
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  @@index([date])
+  @@index([status])
+}
+
+// Customer reviews — submitted publicly, shown only after moderation.
+model Review {
+  id         String   @id @default(cuid())
+  authorName String
+  rating     Int // 1–5
+  body       String   @db.Text
+  isApproved Boolean  @default(false)
+  isHidden   Boolean  @default(false)
+  createdAt  DateTime @default(now())
+
+  @@index([isApproved])
+}
+
+// Events — workshops, acoustic nights, gatherings — with public RSVPs.
+model Event {
+  id          String      @id @default(cuid())
+  title       String
+  slug        String      @unique
+  description String      @db.Text
+  startsAt    DateTime
+  endsAt      DateTime?
+  location    String?
+  capacity    Int? // null = unlimited
+  imageId     String? // references Image.id, served via /api/images/[id]
+  isPublished Boolean     @default(false)
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+  rsvps       EventRSVP[]
+
+  @@index([startsAt])
+}
+
+model EventRSVP {
+  id        String   @id @default(cuid())
+  eventId   String
+  event     Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  name      String
+  email     String?
+  partySize Int      @default(1)
+  createdAt DateTime @default(now())
+
+  @@index([eventId])
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Inventory: stock items + an audit trail of movements
+// ─────────────────────────────────────────────────────────────────────────
+
+model InventoryItem {
+  id                String          @id @default(cuid())
+  name              String
+  unit              String          @default("pcs") // kg, L, pcs, bag…
+  stock             Float           @default(0)
+  lowStockThreshold Float           @default(0)
+  supplier          String?
+  notes             String?         @db.Text
+  isArchived        Boolean         @default(false)
+  movements         StockMovement[]
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+
+  @@index([isArchived])
+}
+
+model StockMovement {
+  id        String        @id @default(cuid())
+  itemId    String
+  item      InventoryItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  delta     Float // + restock, − usage/waste
+  reason    String?
+  userEmail String?
+  createdAt DateTime      @default(now())
+
+  @@index([itemId])
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Customer accounts + loyalty (Brew Circle). Separate from staff `User`.
+// ─────────────────────────────────────────────────────────────────────────
+
+model Customer {
+  id             String            @id @default(cuid())
+  email          String            @unique
+  name           String
+  passwordHash   String
+  phone          String?
+  birthday       DateTime?
+  points         Int               @default(0) // redeemable balance
+  lifetimePoints Int               @default(0) // drives tier
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+  sessions       CustomerSession[]
+  orders         Order[]
+  resetTokens    PasswordResetToken[]
+}
+
+// Customer password reset: the link carries a random token; only its SHA-256
+// hash is stored, and it's single-use with a short expiry.
+model PasswordResetToken {
+  id         String    @id @default(cuid())
+  tokenHash  String    @unique
+  customerId String
+  customer   Customer  @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  expiresAt  DateTime
+  usedAt     DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([customerId])
+}
+
+model CustomerSession {
+  id         String   @id @default(cuid())
+  tokenHash  String   @unique
+  customerId String
+  customer   Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+
+  @@index([customerId])
+}
+
+// Brute-force protection: per-key failed-attempt counter + lockout window.
+model RateLimit {
+  key         String    @id
+  count       Int       @default(0)
+  windowStart DateTime  @default(now())
+  lockedUntil DateTime?
+  updatedAt   DateTime  @updatedAt
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Payments. Owner-managed methods; per-order Payment with manual verification
+// and a full status-history audit trail. Nothing auto-approves.
+// ─────────────────────────────────────────────────────────────────────────
+
+enum PaymentMethodKind {
+  GCASH
+  MAYA
+  BANK
+  CASH
+  OTHER
+}
+
+// ONLINE methods need a payment proof + verification; STORE methods are settled
+// in person (cash on pickup/delivery / over the counter).
+enum PaymentChannel {
+  ONLINE
+  STORE
+}
+
+enum PaymentStatus {
+  PENDING // awaiting the customer's payment/proof
+  SUBMITTED // proof uploaded, awaiting staff verification
+  VERIFIED
+  REJECTED
+}
+
+model PaymentMethod {
+  id            String            @id @default(cuid())
+  name          String
+  kind          PaymentMethodKind @default(OTHER)
+  channel       PaymentChannel    @default(ONLINE)
+  accountName   String?
+  accountNumber String?
+  instructions  String?           @db.Text
+  qrImageId     String?
+  qrImage       Image?            @relation(fields: [qrImageId], references: [id], onDelete: SetNull)
+  isActive      Boolean           @default(true)
+  priority      Int               @default(0)
+  payments      Payment[]
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+
+  @@index([qrImageId])
+}
+
+model Payment {
+  id             String         @id @default(cuid())
+  transactionRef String         @unique
+  orderId        String         @unique
+  order          Order          @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  methodId       String?
+  method         PaymentMethod? @relation(fields: [methodId], references: [id], onDelete: SetNull)
+  methodName     String // snapshot, immutable
+  channel        PaymentChannel
+  amount         Decimal        @db.Decimal(10, 2)
+  status         PaymentStatus  @default(PENDING)
+  referenceNote  String? // customer-entered reference / sender number
+  proofImageId   String?
+  proofImage     Image?         @relation("PaymentProof", fields: [proofImageId], references: [id], onDelete: SetNull)
+  verifiedById   String?
+  verifiedBy     User?          @relation(fields: [verifiedById], references: [id], onDelete: SetNull)
+  verifiedAt     DateTime?
+  events         PaymentEvent[]
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  @@index([status])
+  @@index([methodId])
+  @@index([proofImageId])
+  @@index([verifiedById])
+}
+
+model PaymentEvent {
+  id        String        @id @default(cuid())
+  paymentId String
+  payment   Payment       @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  status    PaymentStatus
+  note      String?
+  byEmail   String? // staff email, or "customer"
+  createdAt DateTime      @default(now())
+
+  @@index([paymentId])
+}

@@ -1,0 +1,90 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+  }
+
+  body {
+    @apply bg-ivory text-espresso font-sans antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    @apply font-serif;
+  }
+
+  ::selection {
+    @apply bg-coffee text-ivory;
+  }
+
+  /* Quiet, warm scrollbar to match the brand. */
+  ::-webkit-scrollbar {
+    width: 10px;
+  }
+  ::-webkit-scrollbar-track {
+    background: theme("colors.ivory");
+  }
+  ::-webkit-scrollbar-thumb {
+    background: theme("colors.beige");
+    border-radius: 9999px;
+    border: 2px solid theme("colors.ivory");
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: theme("colors.stone");
+  }
+}
+
+@layer components {
+  /* Small, all-caps section label used above headings. */
+  .eyebrow {
+    @apply text-xs font-medium uppercase tracking-widestplus text-coffee/70;
+  }
+
+  /* Warm ambient lighting — evokes the store's interior glow without an image. */
+  .ambient-canvas {
+    background:
+      radial-gradient(
+        60rem 40rem at 75% -10%,
+        rgba(231, 201, 155, 0.45),
+        transparent 60%
+      ),
+      radial-gradient(
+        50rem 35rem at 0% 100%,
+        rgba(220, 203, 181, 0.5),
+        transparent 55%
+      ),
+      theme("colors.ivory");
+  }
+}
+
+@layer utilities {
+  .text-balance {
+    text-wrap: balance;
+  }
+
+  /* Subtle ivory→cream paper texture using layered gradients. */
+  .paper {
+    background-image:
+      linear-gradient(theme("colors.cream"), theme("colors.cream"));
+  }
+}
+
+/* Respect users who prefer reduced motion. */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}
